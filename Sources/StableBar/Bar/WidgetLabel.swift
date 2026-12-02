@@ -172,6 +172,9 @@ extension WidgetConfiguration {
         case .provider where (providerType ?? providerName) == DataSourceType.battery.name && output?.fields?["present"] != "false":
             guard output != nil else { return nil }
             return PopupBlock(content: .row([PopupBlock(content: .battery(source: "percent"))]), keepsLineHeight: true)
+        case .provider where (providerType ?? providerName) == DataSourceType.inputSource.name
+            && output?.fields?["label"] == InputSourceLabel.icon.rawValue && output?.fields?["image"]?.isEmpty == false:
+            return PopupBlock(content: .row([PopupBlock(content: .inputSourceIcon(source: "image"))]), keepsLineHeight: true)
         case .provider where (providerType ?? providerName) == "calendar" && details:
             return PopupBlock(content: .row([
                 PopupBlock(content: .symbol(name: "calendar", source: nil)),
