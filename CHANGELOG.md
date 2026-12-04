@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.21.0](https://github.com/stablebox/StableBar/compare/v0.20.0...v0.21.0) (2026-12-04)
+
+### Features
+
+* keep expanded app menus open while the pointer drifts just off them ([#969](https://github.com/stablebox/StableBar/issues/969)) by [@cassiozen](https://github.com/cassiozen) ([1c24caa](https://github.com/stablebox/StableBar/commit/1c24caaa596f4a40a6a1f78b2c77d1b6db1f6689)), closes [#968](https://github.com/stablebox/StableBar/issues/968)
+* keep the bar on full-screen Spaces with bar.showOnFullScreen ([#964](https://github.com/stablebox/StableBar/issues/964)) by @M4n0x ([d545af0](https://github.com/stablebox/StableBar/commit/d545af0974c4a389edf14263f48fb21530844b9b)), closes [#957](https://github.com/stablebox/StableBar/issues/957)
+* let the workspace widget order its cells ([#978](https://github.com/stablebox/StableBar/issues/978)) by [@lucacome](https://github.com/lucacome) ([6565afa](https://github.com/stablebox/StableBar/commit/6565afa61636c868350958b28709352d58ce872f))
+* name a widget group in Settings ([#994](https://github.com/stablebox/StableBar/issues/994)) by @M4n0x ([951959a](https://github.com/stablebox/StableBar/commit/951959ae0f89494026409baa64f99849f622d0af))
+* rename the Bar Settings tab to Widgets and its Bar row to Screens ([#986](https://github.com/stablebox/StableBar/issues/986)) by @M4n0x ([4f21d71](https://github.com/stablebox/StableBar/commit/4f21d71b25ae93d0356a622280b4de27b1442d5b)), closes [#923](https://github.com/stablebox/StableBar/issues/923) [#985](https://github.com/stablebox/StableBar/issues/985)
+* show the calendar countdown in hours and minutes and simplify its details popup ([#980](https://github.com/stablebox/StableBar/issues/980)) by [@cassiozen](https://github.com/cassiozen) ([515ccdf](https://github.com/stablebox/StableBar/commit/515ccdf06ddbce6ba548b01ef555e64c9344f6aa)), closes [#979](https://github.com/stablebox/StableBar/issues/979)
+
+### Bug Fixes
+
+* count the colors a widget's own layout sets as its own style ([#990](https://github.com/stablebox/StableBar/issues/990)) by @M4n0x ([cc4113a](https://github.com/stablebox/StableBar/commit/cc4113abe0e248326d3b57bfac0c9b6faae00808)), closes [#984](https://github.com/stablebox/StableBar/issues/984)
+* keep the bar above the black band on full-screen Spaces with a notch ([#966](https://github.com/stablebox/StableBar/issues/966)) by @M4n0x ([34ffe15](https://github.com/stablebox/StableBar/commit/34ffe15fb16122b0940d516b1296354ad05f4742)), closes [#965](https://github.com/stablebox/StableBar/issues/965) [#965](https://github.com/stablebox/StableBar/issues/965)
+* limit how deeply popup blockquotes nest ([#992](https://github.com/stablebox/StableBar/issues/992)) by @M4n0x ([8d1d83b](https://github.com/stablebox/StableBar/commit/8d1d83ba2db2ddf73e987ddabf4d36ffe8ed1a7b)), closes [#991](https://github.com/stablebox/StableBar/issues/991)
+* render Markdown blockquotes in popups ([#939](https://github.com/stablebox/StableBar/issues/939)) by [@axl-devhub](https://github.com/axl-devhub) ([d08c0b7](https://github.com/stablebox/StableBar/commit/d08c0b7045c2f3451802356cfab5a4036e81ea8d))
+* show a stop symbol for QuickTime's Stop Recording menu bar item ([#971](https://github.com/stablebox/StableBar/issues/971)) by [@cassiozen](https://github.com/cassiozen) ([592870d](https://github.com/stablebox/StableBar/commit/592870dc2547799870c54180667e2de128e693aa)), closes [#970](https://github.com/stablebox/StableBar/issues/970)
+
 ## [0.20.0](https://github.com/stablebox/StableBar/compare/v0.19.0...v0.20.0) (2026-11-29)
 
 ### Features
