@@ -26,7 +26,7 @@ final class DockBadges {
             task?.cancel()
             task = isWatching ? Task { [weak self] in
                 while !Task.isCancelled {
-                    let labels = await Task.detached(priority: .utility) { readDockBadges() }.value
+                    let labels = (try? await BlockingWork.run { readDockBadges() }) ?? nil
                     guard !Task.isCancelled, let self else { return }
                     if let labels, labels != self.labels { self.labels = labels }
                     try? await Task.sleep(for: .seconds(5))
