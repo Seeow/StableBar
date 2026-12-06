@@ -547,10 +547,10 @@ struct ConfigurationLoader: Sendable {
     var previewProfile: String?
     /// What profiles were matched against: the Mac's state, with the bar's fixed appearance and its theme.
     private(set) var profileContext = ConfigurationContext()
-    private(set) var matchesApps = false
-    private(set) var matchesDisplays = false
     private(set) var templates: [String: [String: ConfigurationValue]] = [:]
     private(set) var screenDocuments: [String: [String: ConfigurationValue]] = [:]
+    /// The profiles of each screen with its own look, whose theme can bring profiles of its own.
+    private var screenProfiles: [(pinned: String?, profiles: [ConfigurationProfile])] = []
     private var packageBoundaries: [String: URL] = [:]
     private(set) var packageNames: [String: String] = [:]
     private(set) var packageIDs: [String: String] = [:]
@@ -569,6 +569,22 @@ struct ConfigurationLoader: Sendable {
         return "This configuration was written for StableBar \(newerVersion), so \(appVersion) skips \(listed). Update StableBar to use them."
     }
 
+    /// Whether `old` and `new` can match different profiles, the shared bar's or a screen's own. The app in front and
+    /// the connected screens tell them apart only when an enabled profile names an app or a screen that one has and the
+    /// other hasn't, and a pinned profile matches whatever is in front; any other change can.
+    func profilesMayChange(from old: ConfigurationContext, to new: ConfigurationContext) -> Bool {
+        var alike = new
+        (alike.app, alike.displays) = (old.app, old.displays)
+        guard alike == old else { return true }
+        return ([(pinnedProfile, profiles)] + screenProfiles).contains { pinned, profiles in
+            pinned == nil && profiles.contains { profile in
+                guard profile.enabled, let when = profile.when else { return false }
+                return when.appList.map { $0.contains(old.app) != $0.contains(new.app) } == true
+                    || when.display.map { old.displays.contains($0) != new.displays.contains($0) } == true
+            }
+        }
+    }
+
     mutating func load(_ url: URL, data: Data? = nil,
                        context: ConfigurationContext = ConfigurationContext(),
                        previewTheme: PreviewTheme? = nil) throws -> Configuration {
@@ -579,12 +595,14 @@ struct ConfigurationLoader: Sendable {
                 configuration.providers[name]!.hosts = loader.origins["providers.\(name).url"].flatMap { loader.packageHosts[$0.file] }
             }
             loader.screenDocuments = [:]
+            loader.screenProfiles = []
             for kind in configuration.screensWithOwnLook {
                 var screenLoader = loader
                 let document = try screenLoader.compose(url, data: data, context: context, previewTheme: previewTheme, screen: kind)
                 do { configuration.screenLooks[kind.rawValue] = try ConfigurationValue.object(document).decoded(Configuration.self) }
                 catch { throw CommandFailure(message: "screens.\(kind.rawValue): \(errorMessage(error))") }
                 loader.screenDocuments[kind.rawValue] = document
+                loader.screenProfiles.append((screenLoader.pinnedProfile, screenLoader.profiles))
                 loader.dependencies.formUnion(screenLoader.dependencies)
             }
             return configuration
@@ -709,8 +727,6 @@ struct ConfigurationLoader: Sendable {
         profileFiles = Dictionary(profiles.map { profile in
             (profile.name, Set(layer.contributions["profiles.\(profile.name).name"]?.map(\.origin.file) ?? []))
         }) { $0.union($1) }
-        matchesApps = profiles.contains { $0.enabled && $0.when?.appList != nil }
-        matchesDisplays = profiles.contains { $0.enabled && $0.when?.display != nil }
         let selected = try previewProfile ?? layer.values["profile"].flatMap { try $0.decoded(String?.self) }
         pinnedProfile = selected
         var names = Set<String>()
@@ -1043,9 +1059,11 @@ final class ConfigurationWatcher {
     var onChange: (() -> Void)?
     private var sources: [DispatchSourceFileSystemObject] = []
     private(set) var generation = 0
+    private(set) var urls: Set<URL> = []
 
     func watch(_ urls: Set<URL>) {
         stop()
+        self.urls = urls
         let generation = generation
         var targets = urls
         for url in urls {
@@ -1074,6 +1092,7 @@ final class ConfigurationWatcher {
 
     func stop() {
         generation += 1
+        urls = []
         for source in sources { source.cancel() }
         sources.removeAll()
     }

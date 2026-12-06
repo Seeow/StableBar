@@ -25,7 +25,9 @@ final class ConfigurationStore {
     var configurationLoader = ConfigurationLoader()
     // A trial changes the displayed composition, never the saved or command-line edits.
     private var normalComposition: (configuration: Configuration, loader: ConfigurationLoader)?
-    private var triedTheme: (choice: ThemeChoice, edits: [ConfigurationEdit])?
+    private var triedTheme: (choice: ThemeChoice, edits: [ConfigurationEdit], loader: ConfigurationLoader)?
+    /// Reading the configuration takes a moment on the main thread, too long for every app that comes forward.
+    @ObservationIgnored private var compositions = ProfileCompositions()
     let configurationWatcher = ConfigurationWatcher()
     private(set) var reloadTask: Task<Void, Never>?
 
@@ -95,16 +97,16 @@ final class ConfigurationStore {
     func refreshContext(_ next: ConfigurationContext? = nil) {
         guard let store else { return }
         let next = next ?? SystemContext.current(checking: store.profiles.filter(\.enabled))
-        var nextWithSameAppAndDisplays = next
-        nextWithSameAppAndDisplays.app = context.app
-        nextWithSameAppAndDisplays.displays = context.displays
-        let reload = nextWithSameAppAndDisplays != context || (next.app != context.app && configurationLoader.matchesApps)
-            || (next.displays != context.displays && configurationLoader.matchesDisplays)
+        // A theme on trial brings profiles of its own.
+        let reload = configurationLoader.profilesMayChange(from: context, to: next)
+            || triedTheme?.loader.profilesMayChange(from: context, to: next) == true
         context = next
         if reload { readConfiguration(leavingEditMode: false, profilesChange: true) }
     }
 
     func scheduleReload() {
+        // What was read before the change is out of date, also for a switch that comes before the reload.
+        compositions.forget()
         reloadTask?.cancel()
         let generation = configurationWatcher.generation
         reloadTask = Task {
@@ -128,9 +130,18 @@ final class ConfigurationStore {
     private func readConfiguration(leavingEditMode: Bool, profilesChange: Bool = false) {
         guard let store else { return }
         if leavingEditMode { store.barEditing.end() }
-        defer { configurationWatcher.watch(configurationLoader.dependencies) }
+        // Only another context can show what was read before; anything else reads the files again.
+        if !profilesChange { compositions.forget() }
         customizationPreview = nil
+        // This reads no file: a change to them reaches the bar, and the undo history, through the watcher's reload.
+        if profilesChange, customizationEdits.isEmpty, sessionEdits.isEmpty, let composed = compositions.composition(for: context),
+           composed.loader.dependencies == configurationWatcher.urls {
+            configurationLoader = composed.loader
+            apply(composed.configuration, profilesChange: true)
+            return
+        }
         store.customizationHistory.checkForExternalChanges()
+        var fromFiles: Configuration?
         do {
             let base = try configurationLoader.load(configurationURL, context: context)
             let next: Configuration
@@ -141,8 +152,10 @@ final class ConfigurationStore {
                 customizationEdits = edits
                 configurationLoader = loader
                 next = preview
-            } else if sessionEdits.isEmpty { next = base }
-            else {
+            } else if sessionEdits.isEmpty {
+                next = base
+                fromFiles = base
+            } else {
                 let root = try editedDocument([])
                 next = try configurationLoader.load(configurationURL, data: configurationData(root), context: context)
             }
@@ -150,6 +163,13 @@ final class ConfigurationStore {
         } catch {
             store.configurationError = errorMessage(error)
         }
+        // Watching again drops a change on its way, so a switch that read the same files keeps the watcher, and what
+        // was read before is shown only while the watcher that saw its files runs.
+        if !profilesChange || configurationLoader.dependencies != configurationWatcher.urls {
+            compositions.forget()
+            configurationWatcher.watch(configurationLoader.dependencies)
+        }
+        if let fromFiles { compositions.remember(fromFiles, loader: configurationLoader, for: context) }
     }
 
     private var configurationEditing: ConfigurationEditing {
@@ -181,6 +201,7 @@ final class ConfigurationStore {
         let configuration: Configuration
         let loader: ConfigurationLoader
         let generation: Int
+        let context: ConfigurationContext
     }
 
     func prepareWidgetMove(_ id: String, edits: [ConfigurationEdit]) async throws -> PreparedWidgetMove? {
@@ -188,18 +209,22 @@ final class ConfigurationStore {
         let editing = configurationEditing
         let widgets = store.configuration!.widgets
         let generation = configurationWatcher.generation
+        let context = context
         return try await Task.detached(priority: .userInitiated) { () throws -> PreparedWidgetMove? in
             try editing.requireSavedWidget(id, widgets: widgets)
             guard !edits.isEmpty else { return nil }
             let before = try Data(contentsOf: editing.configurationURL)
             let after = try editing.customizationData(edits, editing: before)
             let (configuration, loader) = try editing.configurationReplayingSession(over: after)
-            return PreparedWidgetMove(before: before, after: after, configuration: configuration, loader: loader, generation: generation)
+            return PreparedWidgetMove(before: before, after: after, configuration: configuration, loader: loader, generation: generation,
+                                      context: context)
         }.value
     }
 
     func writeWidgetMove(_ prepared: PreparedWidgetMove) throws {
-        guard configurationWatcher.generation == prepared.generation else {
+        // A switch to other profiles that reads the same files keeps the watcher, so check the profiles too.
+        guard configurationWatcher.generation == prepared.generation,
+              !prepared.loader.profilesMayChange(from: prepared.context, to: context) else {
             throw CommandFailure(message: "The configuration changed. Try your move again.")
         }
         try writeCustomization(prepared.after, replacing: prepared.before, configuration: prepared.configuration, loader: prepared.loader)
@@ -251,6 +276,7 @@ final class ConfigurationStore {
     func prepareScreenSetup(_ setup: ScreenSetup) {
         screenSetup = setup
         configurationURL = barURL(for: setup)
+        compositions.forget()
     }
 
     private func barURL(for setup: ScreenSetup) -> URL {
@@ -473,10 +499,12 @@ final class ConfigurationStore {
 
     private func apply(_ next: Configuration, profilesChange: Bool = false) {
         guard let store else { return }
+        if !profilesChange { compositions.forget() }
         normalComposition = (next, configurationLoader)
         if let triedTheme {
             do {
                 let (preview, loader) = try configurationTryingTheme(triedTheme.choice, edits: triedTheme.edits)
+                self.triedTheme?.loader = loader
                 store.display(preview, loader: loader, profilesChange: profilesChange)
             } catch { store.configurationError = errorMessage(error) }
         } else {
@@ -559,7 +587,7 @@ final class ConfigurationStore {
         }
         store.pendingLinks.theme?.noteThemeChoice()
         let (next, loader) = try configurationTryingTheme(choice, edits: edits)
-        triedTheme = (choice, edits)
+        triedTheme = (choice, edits, loader)
         store.display(next, loader: loader)
     }
 
