@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The Sound widget's details, in cards like Control Center's: the output and the input with their volume, mute and
-/// devices, what plays in the Store's Now playing package, and the mixer, which sets each app's volume, mute and
-/// output. Every color comes from the theme.
+/// devices, what plays in the Store's Now playing package, and the mixer, which sets each app's volume, mute, output,
+/// boost and leveling, and replays the last seconds of the apps that keep them. Every color comes from the theme.
 struct SoundDetails: View {
     let style: WidgetStyle
     let fields: [String: String]
@@ -100,12 +100,14 @@ struct SoundDetails: View {
 
     /// A filled slider like Control Center's, drawn as the theme's slider role draws popup sliders. `set` takes its
     /// value; the block's own action stays unused.
-    private func level(_ value: Double, title: String, symbol: String, height: Double = 28, set: @escaping (Double) -> Void) -> some View {
+    private func level(_ value: Double, title: String, symbol: String, height: Double = 28, detent: SliderDetent? = nil,
+                       spokenValue: ((Double) -> String)? = nil, set: @escaping (Double) -> Void) -> some View {
         let block = PopupBlock(content: .filledSlider(title: title, source: "level", minimum: 0, maximum: 1, step: 0.01, endStop: nil,
                                                       icon: symbol, action: .set(.volume)),
                                role: .slider, style: WidgetStyle(iconSize: height * 0.43, height: height))
         return PopupBlockView(block: block, inheritedStyle: style, fields: [:],
-                              context: BlockContext(values: ["level": value], roles: context.roles, continuousSliders: true, open: { _ in },
+                              context: BlockContext(values: ["level": value], roles: context.roles, continuousSliders: true, sliderDetent: detent,
+                                                    sliderSpokenValue: spokenValue, open: { _ in },
                                                     runAction: { _, values in values["VALUE"].flatMap(Double.init).map(set) }))
     }
 
@@ -163,7 +165,21 @@ struct SoundDetails: View {
     private var apps: some View {
         let state = mixer.state
         return VStack(alignment: .leading, spacing: 12) {
-            title("Apps")
+            HStack(spacing: 6) {
+                title("Apps")
+                Spacer(minLength: 4)
+                if mixer.isDucking {
+                    HStack(spacing: 4) {
+                        Image(systemName: "waveform.badge.minus").font(.system(size: 10, weight: .semibold))
+                        Text("Ducking").font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .foregroundStyle(appearance.accent)
+                    .padding(.horizontal, 7).padding(.vertical, 2.5)
+                    .background(Capsule().fill(appearance.accent.opacity(0.16)))
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                }
+            }
+            .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeInOutCubic(duration: 0.24), value: mixer.isDucking)
             if state.shown.isEmpty { Text("No app is playing sound").font(.system(size: 12)).opacity(0.6) }
             ForEach(state.shown) { app in
                 appRow(app, state: state)
@@ -184,13 +200,25 @@ struct SoundDetails: View {
     private func appRow(_ app: MixerState.App, state: MixerState) -> some View {
         let setting = state.setting(app.id)
         let output = state.outputs.first { $0.uid == setting.output }
+        let isDucked = (state.ducked[app.id] ?? 1) < 0.99
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Image(nsImage: appIcon(app.id)).resizable().frame(width: 18, height: 18)
                     .styledAppIcon(appearance.appIcons, color: appearance.foreground)
                 Text(app.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
                 if app.playing {
                     Equalizer(playing: true, height: 9).foregroundStyle(appearance.accent).fixedSize()
+                }
+                if setting.boost > 1.01 {
+                    appBadge("\(Int((setting.boost * 100).rounded()))%", symbol: "bolt.fill")
+                }
+                if setting.normalize {
+                    appBadge("Level", symbol: "waveform")
+                }
+                if mixer.replay.playingApp == app.id {
+                    appBadge("Lowered", symbol: "speaker.wave.1.fill")
+                } else if isDucked {
+                    appBadge("Ducked", symbol: "waveform.badge.minus")
                 }
                 Spacer(minLength: 4)
                 if state.fallsBack(app.id) {
@@ -199,9 +227,9 @@ struct SoundDetails: View {
                     Text(output.name).font(.system(size: 11)).opacity(0.6).lineLimit(1)
                 }
             }
+            .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeInOutCubic(duration: 0.22), value: [setting.boost > 1.01, setting.normalize, isDucked])
             HStack(spacing: 8) {
-                level(setting.muted ? 0 : setting.volume, title: "\(app.name) volume",
-                      symbol: setting.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", height: 20) { mixer.setVolume($0, of: app.id) }
+                volumeAndBoost(app, setting: setting, muted: setting.muted)
                 RoundButton(symbol: "speaker.slash.fill", active: setting.muted,
                             label: setting.muted ? "Unmute \(app.name)" : "Mute \(app.name)", size: 22, appearance: appearance) {
                     mixer.setMuted(!setting.muted, of: app.id)
@@ -214,13 +242,120 @@ struct SoundDetails: View {
                         }
                     }
                     .pickerStyle(.inline).labelsHidden()
+                    Toggle("Level Loudness", isOn: Binding(get: { setting.normalize }, set: { mixer.setNormalize($0, of: app.id) }))
+                    // On and fixed while the configuration keeps the app's sound, which the menu can't turn off.
+                    Toggle("Keep Last \(Int(state.rewindSeconds.rounded())) Seconds for Replay",
+                           isOn: Binding(get: { state.rewinds(app.id) }, set: { mixer.setRewind($0, of: app.id) }))
+                        .disabled(state.rewindApps.contains(app.id))
                 } label: {
-                    RoundFace(symbol: "hifispeaker.fill", active: setting.output != nil, size: 22, appearance: appearance)
+                    RoundFace(symbol: "hifispeaker.fill", active: setting.output != nil || setting.normalize,
+                              size: 22, appearance: appearance)
                 }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                .help("Output for \(app.name)").accessibilityLabel("Output for \(app.name)")
+                .help("Audio options for \(app.name)").accessibilityLabel("Audio options for \(app.name)")
             }
             .disabled(state.permission == .denied)
+            if state.rewinds(app.id) {
+                rewind(app)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeInOutCubic(duration: 0.24), value: state.rewinds(app.id))
+    }
+
+    /// The app's volume slider, which runs past a notch at 100% into the boost.
+    private func volumeAndBoost(_ app: MixerState.App, setting: MixerState.Setting, muted: Bool) -> some View {
+        let position = muted ? 0 : MixerSliderScale.position(volume: setting.volume, boost: setting.boost)
+        let height = 20.0
+        return level(position, title: "\(app.name) volume",
+                     symbol: muted ? "speaker.slash.fill" : setting.boost > 1.01 ? "bolt.fill" : "speaker.wave.2.fill", height: height,
+                     detent: SliderDetent(value: MixerSliderScale.unity), spokenValue: Self.spokenVolume) {
+            let choice = MixerSliderScale.setting(at: $0)
+            if choice.volume != setting.volume { mixer.setVolume(choice.volume, of: app.id) }
+            if choice.boost != setting.boost { mixer.setBoost(choice.boost, of: app.id) }
+        }
+        .overlay(alignment: .topLeading) {
+            GeometryReader { geometry in
+                let cap = min(height, geometry.size.width / 2)
+                let x = cap + MixerSliderScale.unity * (geometry.size.width - cap)
+                let boosted = position > MixerSliderScale.unity + 0.001
+                let atUnity = !muted && abs(position - MixerSliderScale.unity) < 0.001
+                Rectangle()
+                    .fill(boosted ? appearance.accentText.opacity(0.45) : appearance.foreground.opacity(atUnity ? 0.6 : 0.3))
+                    .frame(width: atUnity ? 2 : 1, height: height * (atUnity ? 0.7 : 0.5))
+                    .offset(x: x - (atUnity ? 1 : 0.5), y: height * (atUnity ? 0.15 : 0.25))
+                Text("\(Int(((muted ? 0 : setting.volume * setting.boost) * 100).rounded()))%")
+                    .font(.system(size: 9.5, weight: .semibold)).monospacedDigit()
+                    .foregroundStyle(atUnity ? appearance.accent : appearance.foreground.opacity(boosted ? 0.9 : 0.45))
+                    .frame(width: geometry.size.width - 6, height: height, alignment: .trailing)
+            }
+            .allowsHitTesting(false)
+            .animation(reduceMotion ? .easeOut(duration: 0.12) : .snappy(duration: 0.15), value: atUnityKey(position, muted: muted))
+        }
+    }
+
+    private static func spokenVolume(_ position: Double) -> String { "\(MixerSliderScale.percent(at: position))%" }
+
+    private func atUnityKey(_ position: Double, muted: Bool) -> Bool {
+        !muted && abs(position - MixerSliderScale.unity) < 0.001
+    }
+
+    private func appBadge(_ text: String, symbol: String) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: symbol).font(.system(size: 8.5, weight: .semibold))
+            Text(text).font(.system(size: 9.5, weight: .semibold)).monospacedDigit()
+        }
+        .foregroundStyle(appearance.accent)
+        .padding(.horizontal, 5.5).padding(.vertical, 1.5)
+        .background(Capsule().fill(appearance.accent.opacity(0.15)))
+        .fixedSize()
+        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+    }
+
+    /// Plays the app's last seconds again from memory, and shows how far a replay has played.
+    private func rewind(_ app: MixerState.App) -> some View {
+        TimelineView(.periodic(from: .now, by: 0.2)) { _ in
+            HStack(spacing: 8) {
+                if case let .playing(playing, seconds, _) = mixer.replay.mode, playing == app.id {
+                    let elapsed = min(mixer.replayElapsed ?? 0, seconds)
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 4) {
+                            Text("Replaying the last \(Int(seconds.rounded())) s").font(.system(size: 11.5, weight: .medium)).lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text("\(Int(elapsed.rounded())) / \(Int(seconds.rounded())) s")
+                                .font(.system(size: 10.5, weight: .medium)).monospacedDigit().opacity(0.6)
+                        }
+                        GeometryReader { geometry in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(appearance.foreground.opacity(0.12))
+                                Capsule().fill(appearance.accent)
+                                    .frame(width: max(geometry.size.width * elapsed / max(seconds, 0.1), 4))
+                            }
+                        }
+                        .frame(height: 4)
+                        .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeInOutCubic(duration: 0.18), value: elapsed)
+                    }
+                    RoundButton(symbol: "stop.fill", active: true, label: "Stop the replay", size: 24, appearance: appearance) {
+                        mixer.stopReplay()
+                    }
+                } else {
+                    let buffered = mixer.rewindSeconds(of: app.id)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Missed something?").font(.system(size: 11.5, weight: .medium)).lineLimit(1)
+                        Text(buffered < 1 ? "Nothing kept yet" : "Last \(Int(buffered.rounded())) s kept")
+                            .font(.system(size: 10.5)).monospacedDigit().opacity(0.6)
+                            .contentTransition(.numericText())
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    ForEach([15, 30], id: \.self) { seconds in
+                        ReplayButton(seconds: seconds, ready: buffered >= 1, appName: app.name, appearance: appearance) {
+                            mixer.replayRecentAudio(of: app.id, seconds: Double(seconds))
+                        }
+                    }
+                }
+            }
+            .padding(.leading, 10).padding(.trailing, 6).padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: min(cardRadius, 8), style: .continuous).fill(appearance.foreground.opacity(0.06)))
         }
     }
 
@@ -252,6 +387,40 @@ struct RoundButton: View {
     }
 }
 
+/// Replays an app's last seconds: filled with the accent once there's sound to play, and drawn faintly before, rather
+/// than dimmed as a disabled control, which a dark theme's card made unreadable.
+struct ReplayButton: View {
+    let seconds: Int
+    let ready: Bool
+    let appName: String
+    let appearance: WidgetAppearance
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: min(appearance.cornerRadius, 12), style: .continuous)
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "gobackward").font(.system(size: 10.5, weight: .bold))
+                Text("\(seconds) s").font(.system(size: 11.5, weight: .semibold)).monospacedDigit()
+            }
+            .foregroundStyle(ready ? appearance.accentText : appearance.foreground.opacity(0.45))
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background(shape.fill(ready ? appearance.accent : appearance.foreground.opacity(0.08)))
+            .overlay { if ready, hovered { shape.fill(appearance.accentText.opacity(0.15)) } }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .allowsHitTesting(ready)
+        .onHover { hovered = $0 }
+        .help(ready ? "Play the last \(seconds) seconds of \(appName) again" : "Nothing kept yet")
+        .accessibilityLabel("Replay the last \(seconds) seconds of \(appName)")
+        .accessibilityAddTraits(ready ? [] : .isStaticText)
+        .modifier(FocusRing(cornerRadius: min(appearance.cornerRadius, 14)))
+    }
+}
+
 /// What a round button shows, which lightens under the pointer.
 struct RoundFace: View {
     let symbol: String
@@ -260,6 +429,7 @@ struct RoundFace: View {
     var iconRotation: Double = 0
     let appearance: WidgetAppearance
     @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: min(appearance.cornerRadius, size / 2))
@@ -270,6 +440,9 @@ struct RoundFace: View {
             .frame(width: size, height: size)
             .background(shape.fill(active ? appearance.accent : appearance.foreground.opacity(hovered ? 0.18 : 0.1)))
             .overlay { if active, hovered { shape.fill(appearance.accentText.opacity(0.15)) } }
+            .scaleEffect(hovered && !reduceMotion ? 1.05 : 1)
+            .animation(reduceMotion ? .easeOut(duration: 0.12) : .snappy(duration: 0.18), value: hovered)
+            .animation(reduceMotion ? .easeOut(duration: 0.12) : .snappy(duration: 0.2), value: active)
             .contentShape(Rectangle())
             .onHover { hovered = $0 }
     }

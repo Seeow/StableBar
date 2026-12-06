@@ -96,18 +96,18 @@ final class CustomizationWindow: NSObject, NSWindowDelegate {
 }
 
 enum CustomizationSection: String, CaseIterable, Identifiable {
-    case general = "General", widgets = "Widgets", appearance = "Appearance", packages = "Store", profiles = "Profiles", help = "Help"
+    case general = "General", widgets = "Widgets", appearance = "Appearance", packages = "Store", profiles = "Profiles", labs = "Labs", help = "Help"
 
     var id: Self { self }
 
     func bannerError(customization: String?, configuration: String?) -> String? {
-        if [.appearance, .widgets, .profiles, .general].contains(self) { return customization ?? configuration }
+        if [.appearance, .widgets, .profiles, .general, .labs].contains(self) { return customization ?? configuration }
         return customization == configuration ? nil : customization
     }
 
     /// The configuration's warning, on the sections that show its error.
     func bannerWarning(_ warning: String?) -> String? {
-        [.appearance, .widgets, .profiles, .general].contains(self) ? warning : nil
+        [.appearance, .widgets, .profiles, .general, .labs].contains(self) ? warning : nil
     }
 
     var symbol: String {
@@ -117,6 +117,7 @@ enum CustomizationSection: String, CaseIterable, Identifiable {
         case .appearance: "paintpalette"
         case .profiles: "switch.2"
         case .packages: "bag"
+        case .labs: "flask"
         case .help: "questionmark.circle"
         }
     }
@@ -144,6 +145,7 @@ struct SettingsView: View {
                     case .appearance: AppearanceView(editor: editor)
                     case .profiles: ProfilesView(editor: editor)
                     case .packages: PackagesView(store: store, selectedPackageID: editor.selectedPackageID, searchTarget: $editor.searchTarget)
+                    case .labs: LabsSettingsView(editor: editor)
                     case .help: HelpView(editor: editor)
                     }
                 }
@@ -486,9 +488,10 @@ struct StyleFields {
         }
     }
 
+    /// `clamped` shows a value outside `range` at its nearest end, for a setting whose reader clamps it the same way.
     func number(_ title: String, _ key: String, default fallback: Double, in range: ClosedRange<Double> = 0...200,
-                step: Double = 1, unit: String = "pt", slider: Bool = false, hint: String? = nil) -> some View {
-        NumberDraft(value: numberBinding(key, default: fallback)) { binding in
+                step: Double = 1, unit: String = "pt", slider: Bool = false, hint: String? = nil, clamped: Bool = false) -> some View {
+        NumberDraft(value: numberBinding(key, default: fallback, clampedTo: clamped ? range : nil)) { binding in
             row(title, key, scrub: Scrub(value: binding, range: range, step: step), hint: hint) { _ in
                 NumberField(title: title, value: binding, range: range, step: step, unit: unit, slider: slider)
             }
@@ -571,9 +574,9 @@ struct StyleFields {
         }
     }
 
-    func percentage(_ title: String, _ key: String, default fallback: Double) -> some View {
+    func percentage(_ title: String, _ key: String, default fallback: Double, clamped: Bool = false) -> some View {
         row(title, key) { _ in
-            NumberDraft(value: numberBinding(key, default: fallback)) { value in
+            NumberDraft(value: numberBinding(key, default: fallback, clampedTo: clamped ? 0...1 : nil)) { value in
                 HStack(spacing: 8) {
                     Slider(value: Binding(get: { value.wrappedValue }, set: { value.wrappedValue = ($0 * 100).rounded() / 100 }),
                            in: 0...1, step: 0.05)
@@ -619,12 +622,14 @@ struct StyleFields {
         return Binding(get: { value }, set: { if $0 != value { set([key: .string($0)]) } })
     }
 
-    func numberBinding(_ key: String, default fallback: Double) -> Binding<Double> {
-        numberBinding(key, property(key), default: fallback)
+    func numberBinding(_ key: String, default fallback: Double, clampedTo range: ClosedRange<Double>? = nil) -> Binding<Double> {
+        numberBinding(key, property(key), default: fallback, clampedTo: range)
     }
 
-    private func numberBinding(_ key: String, _ property: PropertySources, default fallback: Double) -> Binding<Double> {
-        let value = if case let .number(number) = property.editingValue { number } else { fallback }
+    private func numberBinding(_ key: String, _ property: PropertySources, default fallback: Double,
+                               clampedTo range: ClosedRange<Double>? = nil) -> Binding<Double> {
+        let saved = if case let .number(number) = property.editingValue { number } else { fallback }
+        let value = range.map { min(max(saved, $0.lowerBound), $0.upperBound) } ?? saved
         return Binding(get: { value }, set: { if $0 != value { set([key: .number($0)]) } })
     }
 
