@@ -13,6 +13,8 @@ final class AppWatcher: NSObject {
         NSWorkspace.shared.observe(\.menuBarOwningApplication) { _, _ in MainActor.assumeIsolated { changed() } }
     }
     private var menuBarAppObservation: AnyObject?
+    @ObservationIgnored private var contextRefresh: Task<Void, Never>?
+    @ObservationIgnored private var refresh = FrontAppRefreshStateMachine()
 
     func start() {
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -59,11 +61,46 @@ final class AppWatcher: NSObject {
         let returning = behindPrompt != nil && front == behindPrompt
         behindPrompt = nil
         activeApp = front
-        guard !returning else { return }
+        guard !returning else { return send(.returned(moving: DockedApps.shared.isMoving)) }
         if let screen = NSScreen.main { activeDisplayID = BarDisplay(screen: screen).id }
         store.popup.close()
-        store.configurationStore.refreshContext()
-        store.widgetScripts.send(.frontApp, ["INFO": activeApp?.localizedName ?? "Desktop"])
+        send(.activated(activeApp?.localizedName ?? "Desktop", moving: DockedApps.shared.isMoving))
+    }
+
+    private func send(_ event: FrontAppRefreshStateMachine.Event) {
+        for effect in refresh.handle(event) {
+            switch effect {
+            case .wait:
+                contextRefresh = Self.whenStill(moving: { DockedApps.shared.isMoving }) { [weak self] in
+                    let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+                    self?.send(.settled(prompt: front.map(Self.permissionPrompts.contains) == true))
+                }
+            case .cancelWait:
+                contextRefresh?.cancel()
+                contextRefresh = nil
+            case let .refresh(name):
+                // After the profiles follow the front app, so a script that its profile turns on hears it too.
+                store?.configurationStore.refreshContext()
+                store?.widgetScripts.send(.frontApp, ["INFO": name])
+            }
+        }
+    }
+
+    /// Runs `work` once `moving` turns false, checking it `polls` times at most, `interval` apart, and not when
+    /// cancelled. Profiles that follow the front app reload the configuration on the main thread, which holds a docked
+    /// app's window wherever it is mid-slide, so the reload waits for docked apps to stop moving.
+    static func whenStill(moving: @escaping @MainActor () -> Bool, polls: Int = 30, interval: Duration = .milliseconds(50),
+                          then work: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        Task { @MainActor in
+            var checks = 1
+            while moving(), checks < polls {
+                try? await Task.sleep(for: interval)
+                if Task.isCancelled { return }
+                checks += 1
+            }
+            guard !Task.isCancelled else { return }
+            work()
+        }
     }
 
     func readAppMenu() {
@@ -97,6 +134,9 @@ final class AppWatcher: NSObject {
     }
 
     func stop() {
+        contextRefresh?.cancel()
+        contextRefresh = nil
+        refresh = FrontAppRefreshStateMachine()
         menuBarAppObservation = nil
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         DistributedNotificationCenter.default().removeObserver(self)

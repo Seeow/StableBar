@@ -70,7 +70,7 @@ extension WidgetContent {
     var permissions: [SourcePermission] {
         switch self {
         case let .menuBarItems(_, _, shown, _) where shown.references.contains { $0.display == .live }: [.accessibility, .screenRecording]
-        case .appMenu, .appleMenu(click: .menu), .controlCenter, .menuBarItems: [.accessibility]
+        case .appMenu, .appleMenu(click: .menu), .controlCenter, .menuBarItems, .dockedApp: [.accessibility]
         default: []
         }
     }
@@ -92,7 +92,21 @@ extension WidgetConfiguration {
 extension Configuration {
     /// Whether a widget draws Dock badges on any screen: a screen's own look can turn them on by itself.
     var showsDockBadges: Bool {
-        ([self] + screenLooks.values).contains { $0.widgets.contains { $0.enabled && $0.showsDockBadges } }
+        let looks = [self] + screenLooks.values
+        return looks.contains { $0.widgets.contains { $0.enabled && $0.showsDockBadges } }
+            || dockedAppBadges != nil && looks.contains { $0.widgets.contains { $0.enabled && $0.dockedApps?.isEmpty == false } }
+    }
+
+    /// How docked apps show their Dock badges: as the bar's workspace widget shows its apps', and not at all without
+    /// one that does.
+    var dockedAppBadges: DockBadgeStyle? {
+        ([self] + screenLooks.sorted { $0.key < $1.key }.map(\.value)).lazy.flatMap(\.widgets)
+            .first { $0.enabled && $0.layout == nil && $0.content == .workspaces && $0.workspace?.badges != nil }?.workspace?.badges
+    }
+
+    /// How docked apps on screens of `kind` show their Dock badges: as that screen's own look says, when it has one.
+    func dockedAppBadges(on kind: ScreenKind) -> DockBadgeStyle? {
+        screenLooks[kind.rawValue]?.dockedAppBadges ?? dockedAppBadges
     }
 }
 

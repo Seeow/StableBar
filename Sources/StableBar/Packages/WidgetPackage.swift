@@ -768,7 +768,10 @@ private func rejectCommandKeys(_ value: ConfigurationValue) throws {
     switch value {
     case let .object(object):
         for key in object.keys.sorted() {
-            guard !(commandKeys + ["onClickField", "environment"]).contains(key) else { throw WidgetPackageError.widgetsCommand(key) }
+            // A docked app launches a program, so like a command it needs a package whose install asks first.
+            guard !(commandKeys + ["onClickField", "environment", "dock"]).contains(key), dockedApps(key, object[key]!) == nil else {
+                throw WidgetPackageError.widgetsCommand(key)
+            }
             try rejectCommandKeys(object[key]!)
         }
     case let .array(array): try array.forEach(rejectCommandKeys)
@@ -877,6 +880,20 @@ func preparePackageAssets(_ value: ConfigurationValue, path: String = "", origin
 
 private let commandKeys = ["command", "onClick", "rightClick", "middleClick", "scrollUp", "scrollDown", "mouseEntered", "mouseExited", "onChange", "onSubmit", "onStop", "onStar", "onOpen", "onClose"]
 
+/// The apps a `dockedApp` widget's `dock` or `apps` names, or nil for another property. Other settings' `apps` list
+/// bundle IDs as strings, where a docked app is an object naming its `app`.
+private func dockedApps(_ key: String, _ value: ConfigurationValue) -> [String]? {
+    func app(_ value: ConfigurationValue) -> String? {
+        if case let .object(entry) = value, case let .string(app)? = entry["app"] { app } else { nil }
+    }
+    switch (key, value) {
+    case ("dock", .object): return app(value).map { [$0] } ?? []
+    case let ("apps", .array(apps)) where apps.contains(where: { if case .object = $0 { true } else { false } }):
+        return apps.compactMap(app)
+    default: return nil
+    }
+}
+
 private func packageCommands(_ value: ConfigurationValue) -> [String] {
     switch value {
     case let .object(object):
@@ -885,6 +902,8 @@ private func packageCommands(_ value: ConfigurationValue) -> [String] {
             if commandKeys.contains(key),
                case let .string(command) = value { return [command] }
             if key == "onClickField", case let .string(field) = value { return ["Command from field \"\(field)\""] }
+            // A docked app's icon launches the app it names, which can be any program on disk.
+            if let apps = dockedApps(key, value) { return apps.map { "Opens app \($0)" } }
             return packageCommands(value)
         }
     case let .array(array): return array.flatMap(packageCommands)

@@ -1618,7 +1618,20 @@
     "widget": {
       "type": "object",
       "additionalProperties": false,
+      "not": {
+        "required": ["apps", "dock"],
+        "properties": {"apps": {"type": "array"}, "dock": {"type": "object"}}
+      },
       "properties": {
+        "apps": {
+          "type": ["array", "null"],
+          "items": {"$ref": "#/definitions/dock"},
+          "description": "For a dockedApp widget: the real apps it docks, in order, each drawn as its icon and sliding its window out under it. Each app appears once; without it, the widget is empty until an app is added."
+        },
+        "dock": {
+          "anyOf": [{"$ref": "#/definitions/dock"}, {"type": "null"}],
+          "description": "For a dockedApp widget, the earlier form of apps with a single app. Use apps instead; a widget can't have both."
+        },
         "details": {
           "default": false,
           "description": "Show the built-in details popup for Clock, Battery, System monitor, Network or Calendar. Custom popups and click actions take precedence.",
@@ -1658,6 +1671,7 @@
                 "stableBar",
                 "menuBarItems",
                 "quickToggles",
+                "dockedApp",
                 "clock",
                 "text",
                 "script",
@@ -2272,6 +2286,7 @@
                 "stableBar",
                 "menuBarItems",
                 "quickToggles",
+                "dockedApp",
                 "clock",
                 "text",
                 "script",
@@ -2833,6 +2848,52 @@
         "seconds": {
           "anyOf": [{"type": "number", "minimum": 1, "maximum": 30}, {"$ref": "#/definitions/reference"}, {"type": "null"}],
           "description": "Seconds each app keeps, from 1 to 30. Defaults to 30."
+        }
+      }
+    },
+    "dock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "app"
+      ],
+      "properties": {
+        "app": {
+          "type": "string",
+          "description": "The app's bundle ID, such as com.apple.Notes, or the path of its .app."
+        },
+        "width": {
+          "anyOf": [{"type": "number", "minimum": 200, "maximum": 10000}, {"$ref": "#/definitions/reference"}, {"type": "null"}],
+          "description": "The window's width in points, 200 to 10000. Without it, 900 points or the screen's width."
+        },
+        "height": {
+          "anyOf": [{"type": "number", "minimum": 200, "maximum": 10000}, {"$ref": "#/definitions/reference"}, {"type": "null"}],
+          "description": "The window's height in points, 200 to 10000. Without it, 60% of the screen."
+        },
+        "autoTuck": {
+          "$ref": "#/definitions/boolean",
+          "description": "Tuck the window away once another app comes to the front. Defaults to true."
+        },
+        "tuckOnEscape": {
+          "$ref": "#/definitions/boolean",
+          "description": "Tuck the window away on Escape. Defaults to false, since apps such as Terminal use Escape."
+        },
+        "placement": {
+          "anyOf": [
+            {
+              "enum": [
+                "pill",
+                "center"
+              ]
+            },
+            {
+              "$ref": "#/definitions/reference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Under the app's icon (pill), or centered under the bar. Defaults to pill."
         }
       }
     },

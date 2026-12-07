@@ -230,11 +230,13 @@ struct WidgetView: View {
         let tooltip = store.widgetScripts.scripts[widget.id]?.error ?? widget.tooltip ?? output?.tooltip
         let resolution = self.resolution
         let isOpen = store.barPresentation.presentations[widget.id]?.popupAnchor == ObjectIdentifier(popupAnchor)
-        let style = resolution.style(hovered: hovered || barFocus?.wrappedValue == widget.id, open: isOpen)
+        let isStation = widget.dockedApps != nil && widget.layout == nil
+        let style = stationStyle(resolution.style(hovered: hovered || barFocus?.wrappedValue == widget.id, open: isOpen))
         let appearance = WidgetAppearance(style, defaults: WidgetStyle())
         let animation = output?.animation ?? widget.animation ?? defaultAnimation
-        let leading = style.paddingLeading ?? appearance.paddingHorizontal
-        let trailing = style.paddingTrailing ?? appearance.paddingHorizontal
+        let sidePadding: Double = isStation ? 0 : appearance.paddingHorizontal
+        let leading = style.paddingLeading ?? sidePadding
+        let trailing = style.paddingTrailing ?? sidePadding
         // The Apple logo's button takes the side padding too, so the whole tile takes its click.
         let isAppleLogo = if case .appleMenu = widget.content { widget.layout == nil } else { false }
         let padding = EdgeInsets(top: style.paddingTop ?? appearance.paddingVertical, leading: isAppleLogo ? leading : 0,
@@ -243,6 +245,7 @@ struct WidgetView: View {
         let hasCells = switch widget.content {
         case .workspaces, .appMenu, .appleMenu: widget.layout == nil
         case .menuBarItems: widget.drawsMenuBarItems
+        case .dockedApp: widget.layout == nil
         default: false
         }
         let tile = Group {
@@ -335,7 +338,9 @@ struct WidgetView: View {
         .accessibilityIdentifier(widget.id)
         .contextMenu { WidgetContextMenu(widget: widget, store: store, display: monitor) }
         // The Sound details list the apps as soon as they open.
-        .onAppear { if isSound, widget.details { AudioMixer.shared.start() } }
+        .onAppear {
+            if isSound, widget.details { AudioMixer.shared.start() }
+        }
         .onChange(of: expanded) { _, expanded in if !expanded { hold.expansionRevoked() } }
         .onDisappear { hold.reset() }
     }
@@ -398,6 +403,16 @@ struct WidgetView: View {
     private func runAction(_ action: BlockAction, sender: String, button: String? = nil) {
         let context = WidgetActionContext(sender: sender, button: button, modifiers: NSEvent.modifierFlags, display: monitor)
         store.widgetScripts.runAction(action, widget: widget, event: ScriptEvent(sender: sender, environment: context.environment))
+    }
+
+    /// `style`, without the theme's pill for docked apps, which draw their own station set into the bar.
+    private func stationStyle(_ style: WidgetStyle) -> WidgetStyle {
+        guard widget.dockedApps != nil, widget.layout == nil, widget.background == nil, widget.style.background == nil else { return style }
+        var style = style
+        style.background = nil
+        style.borderWidth = 0
+        style.shadowColor = nil
+        return style
     }
 
     @ViewBuilder
@@ -479,6 +494,13 @@ struct WidgetView: View {
                             hovered: hold.held, motion: motion, runAction: blockAction)
         case .spacer where widget.layout == nil:
             Spacer(minLength: resolution.base.minWidth ?? 0)
+        case let .dockedApp(apps) where widget.layout == nil:
+            DockStationView(widget: widget, apps: apps, appearance: WidgetAppearance(resolution.style(hovered: false, open: open), defaults: WidgetStyle()),
+                            barHeight: store.configuration?.bar(on: screenKind).height ?? 34, display: monitor, store: store) { inside, name, anchor in
+                store.popup.hover(inside, store: store, anchor: anchor) {
+                    store.popup.showTooltip(name, widget: widget, defaults: popupDefaults.popupStyle(over: defaults), store: store, anchor: anchor)
+                }
+            }
         default:
             if store.widgetScripts.scripts[widget.id]?.error != nil && !store.barEditing.hasContent(widget) {
                 Image(systemName: store.label(for: widget).icon ?? "exclamationmark.triangle")
