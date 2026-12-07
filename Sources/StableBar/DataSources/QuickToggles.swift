@@ -103,6 +103,9 @@ final class QuickToggles {
         }
     }
 
+    /// Reads each toggle's state now, for the command palette, which lists them while the panel is closed.
+    func readStates() { read() }
+
     private func read() {
         var states: [QuickTile: Bool] = [
             .darkMode: Self.preference("AppleInterfaceStyle", in: kCFPreferencesAnyApplication as String) == "Dark",
@@ -143,9 +146,9 @@ final class QuickToggles {
         return network(ipv4.local, router: ipv4.router)
     }
 
-    /// Turns `tile` off when `on`, as it shows now, or on.
+    /// Turns `tile` off when `on`, as it shows now, or on. Its work ends with why it failed, if it did.
     @discardableResult
-    func toggle(_ tile: QuickTile, from on: Bool) -> Task<Void, Never>? {
+    func toggle(_ tile: QuickTile, from on: Bool) -> Task<String?, Never>? {
         guard acts, !running.contains(tile) else { return nil }
         states[tile] = !on
         return run(tile) { try await self.set(tile, !on) }
@@ -222,14 +225,17 @@ final class QuickToggles {
         }
     }
 
-    /// Runs a tool.
-    func press(_ tile: QuickTile) {
-        guard acts, !running.contains(tile) else { return }
+    /// Runs a tool, and returns its work when it can fail, which ends with why it failed, if it did.
+    @discardableResult
+    func press(_ tile: QuickTile) -> Task<String?, Never>? {
+        guard acts, !running.contains(tile) else { return nil }
         switch tile {
         case .lockScreen:
-            error = lockScreen()
+            let failure = lockScreen()
+            error = failure
+            return Task { failure }
         case .sleepDisplay:
-            run(tile) { _ = try await runCommand("/usr/bin/pmset", arguments: ["displaysleepnow"]) }
+            return run(tile) { _ = try await runCommand("/usr/bin/pmset", arguments: ["displaysleepnow"]) }
         case .screenSaver:
             OpenTarget("com.apple.ScreenSaver.Engine")!.open()
         case .screenshot:
@@ -244,20 +250,24 @@ final class QuickToggles {
                 }
             }
         case .cameraMirror:
-            run(tile) { try await self.camera.toggle() }
+            return run(tile) { try await self.camera.toggle() }
         case .clearClipboard:
             NSPasteboard.general.clearContents()
             flash(tile)
         case .hideApps:
             for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular { app.hide() }
         case .emptyTrash:
-            run(tile) { try await Self.tell("Finder", "empty trash") }
+            return run(tile) { try await Self.tell("Finder", "empty trash") }
         case .ejectDisks:
-            let volumes = ejectable
-            run(tile) { try await Self.ejectDrives(of: volumes, with: .live) }
+            // Read now: the command palette presses it without the panel, which reads them while it's open.
+            return run(tile) {
+                let volumes = try await BlockingWork.run { try SystemVolumes().read() }.others.filter(\.ejectable)
+                try await Self.ejectDrives(of: volumes, with: .live)
+            }
         default:
             break
         }
+        return nil
     }
 
     /// Ejects the drives of `volumes`, each once since ejecting a drive ejects its other volumes too, and then says which
@@ -297,21 +307,25 @@ final class QuickToggles {
         }
     }
 
-    /// Runs `work` for `tile`, shows why it failed, and reads again once it's done.
+    /// Runs `work` for `tile`, shows why it failed, and reads again once it's done. The task ends with why it failed, if
+    /// it did, since `error` may have changed by the time its caller looks.
     @discardableResult
-    private func run(_ tile: QuickTile, _ work: @escaping () async throws -> Void) -> Task<Void, Never> {
+    private func run(_ tile: QuickTile, _ work: @escaping () async throws -> Void) -> Task<String?, Never> {
         running.insert(tile)
         return Task {
+            var failure: String?
             do {
                 try await work()
                 error = nil
                 if tile.group == .tools { flash(tile) }
-            } catch let failure {
-                error = errorMessage(failure)
+            } catch let caught {
+                failure = errorMessage(caught)
+                error = failure
             }
             running.remove(tile)
             read()
             if tile == .ejectDisks { readEjectable() }
+            return failure
         }
     }
 
