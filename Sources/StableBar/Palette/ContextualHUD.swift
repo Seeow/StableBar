@@ -11,9 +11,11 @@ final class ContextualHUD {
     private(set) var machine = ContextualHUDStateMachine()
     /// The app the strip is for.
     private(set) var frontApp: NSRunningApplication?
+    /// Whether another app records from any input device, as macOS's microphone indicator shows, for `privacy` and `onAir`.
     private(set) var microphoneInUse = false
-    /// Whether the last read, since the monitor started, saw another app recording. Only this opens the microphone for
-    /// the meter, while `microphoneInUse` keeps what an earlier read saw for the indicator.
+    /// Whether the last read, since the monitor started, saw another app recording from the default input device, which
+    /// the meter listens to. Only this opens the microphone for the meter, while `microphoneInUse` keeps what an earlier
+    /// read saw for the indicators.
     @ObservationIgnored private var recordingSeen = false
     private(set) var cameraInUse = false
     private(set) var inputMuted = false
@@ -143,18 +145,19 @@ final class ContextualHUD {
                 let mic = self.microphone
                 let cam = self.camera
                 guard mic != nil || cam != nil else { break }
-                let result = try? await BlockingWork.run { () -> (mic: (inUse: Bool, muted: Bool?)?, camera: Bool?) in
+                let result = try? await BlockingWork.run { () -> (mic: (inUse: Bool, muted: Bool?)?, anyMic: Bool?, camera: Bool?) in
                     let micStatus = try? mic?.readInputStatus()
+                    let anyMicInUse = try? mic?.readMicrophoneUse().inUse
                     let camInUse = try? cam?.inUse()
-                    return (micStatus, camInUse)
+                    return (micStatus, anyMicInUse, camInUse)
                 }
                 guard !Task.isCancelled, self.privacyGeneration == taskGeneration else { break }
                 if let result {
                     if let status = result.mic {
-                        if status.inUse != self.microphoneInUse { self.microphoneInUse = status.inUse }
                         let muted = status.muted == true
                         if muted != self.inputMuted { self.inputMuted = muted }
                     }
+                    if let inUse = result.anyMic, inUse != self.microphoneInUse { self.microphoneInUse = inUse }
                     let micInUse = result.mic?.inUse == true
                     if micInUse != self.recordingSeen {
                         self.recordingSeen = micInUse

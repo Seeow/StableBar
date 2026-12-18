@@ -92,7 +92,7 @@ final class AudioMonitor: ChangeMonitor, @unchecked Sendable {
         let device = try Self.defaultDevice(input: true)
         let muted = device == kAudioObjectUnknown ? nil : Self.isMuted(device, input: true)
         guard readsProcesses else { return (device != kAudioObjectUnknown && isRecording(from: device), muted) }
-        return Self.microphoneUse(recording: Self.recordingInputs(), defaultDevice: device, defaultMuted: muted)
+        return Self.microphoneUse(recording: Array(Self.recordingInputs()), defaultDevice: device, defaultMuted: muted)
     }
 
     /// In use while any app records; `recording` holds the input devices of each. The default device's mute state
@@ -192,11 +192,11 @@ final class AudioMonitor: ChangeMonitor, @unchecked Sendable {
         return Self.recordingInputs().contains { $0.contains(device) }
     }
 
-    /// The input devices of each process that records, from macOS 14.2. StableBar's own listening, for the contextual
-    /// HUD's microphone meter, doesn't count.
-    private static func recordingInputs() -> [[AudioDeviceID]] {
+    /// The input devices of each process that records, from macOS 14.2, read one process at a time so a search can stop
+    /// at the first match. StableBar's own listening, for the contextual HUD's microphone meter, doesn't count.
+    private static func recordingInputs() -> some Sequence<[AudioDeviceID]> {
         let own = ProcessInfo.processInfo.processIdentifier
-        return objects(of: AudioObjectID(kAudioObjectSystemObject), at: processListAddress).compactMap { process in
+        return objects(of: AudioObjectID(kAudioObjectSystemObject), at: processListAddress).lazy.compactMap { process in
             flag(of: process, at: recordingAddress) && pid(of: process) != own ? objects(of: process, at: inputDevicesAddress) : nil
         }
     }
