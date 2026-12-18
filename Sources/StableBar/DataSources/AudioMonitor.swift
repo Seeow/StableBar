@@ -79,28 +79,37 @@ final class AudioMonitor: ChangeMonitor, @unchecked Sendable {
         }
     }
 
-    /// Reads only the default input device's recording and mute status, skipping device enumeration and volumes.
-    func readInputStatus() throws -> (inUse: Bool, muted: Bool?) {
-        let device = try Self.defaultDevice(input: true)
-        guard device != kAudioObjectUnknown else { return (false, nil) }
-        return (isRecording(from: device), Self.isMuted(device, input: true))
+    /// Which other apps record, and the default input device's mute state, read together so they agree.
+    struct InputUse: Equatable {
+        /// Whether an app records from the default input device.
+        var defaultDevice = false
+        /// Whether an app records from any input device, as macOS's microphone indicator shows.
+        var anyDevice = false
+        /// The default input device's mute state, nil without one or without a mute control.
+        var muted: Bool?
+        /// Whether an app records from another input device, which muting the default one doesn't silence.
+        var elsewhere = false
+
+        /// The mute state to show beside `anyDevice`: the default device's, unless an app records from another device.
+        var shownMuted: Bool? { elsewhere ? false : muted }
     }
 
-    /// Whether another app records from any input device, as macOS's microphone indicator shows, and the mute state to
-    /// show with it, as `microphoneUse` combines them. Before macOS 14.2, only the default input device's use counts.
-    func readMicrophoneUse() throws -> (inUse: Bool, muted: Bool?) {
+    /// Reads which other apps record in one pass over the audio processes, skipping device enumeration and volumes.
+    /// Before macOS 14.2, which can't tell which apps record, any use of the default input device counts for both.
+    func readInputUse() throws -> InputUse {
         let device = try Self.defaultDevice(input: true)
         let muted = device == kAudioObjectUnknown ? nil : Self.isMuted(device, input: true)
-        guard readsProcesses else { return (device != kAudioObjectUnknown && isRecording(from: device), muted) }
-        return Self.microphoneUse(recording: Array(Self.recordingInputs()), defaultDevice: device, defaultMuted: muted)
+        guard readsProcesses else {
+            let inUse = device != kAudioObjectUnknown && isRecording(from: device)
+            return InputUse(defaultDevice: inUse, anyDevice: inUse, muted: muted)
+        }
+        return Self.inputUse(recording: Array(Self.recordingInputs()), defaultDevice: device, defaultMuted: muted)
     }
 
-    /// In use while any app records; `recording` holds the input devices of each. The default device's mute state
-    /// shows only while no app records from another device, which muting the default device doesn't silence.
-    static func microphoneUse(recording: [[AudioDeviceID]], defaultDevice: AudioDeviceID,
-                              defaultMuted: Bool?) -> (inUse: Bool, muted: Bool?) {
-        let elsewhere = recording.contains { devices in devices.isEmpty || devices.contains { $0 != defaultDevice } }
-        return (!recording.isEmpty, elsewhere ? false : defaultMuted)
+    /// `recording` holds the input devices of each app that records.
+    static func inputUse(recording: [[AudioDeviceID]], defaultDevice: AudioDeviceID, defaultMuted: Bool?) -> InputUse {
+        InputUse(defaultDevice: recording.contains { $0.contains(defaultDevice) }, anyDevice: !recording.isEmpty, muted: defaultMuted,
+                 elsewhere: recording.contains { devices in devices.isEmpty || devices.contains { $0 != defaultDevice } })
     }
 
     /// Reads only the default device's mute state without enumerating processes or devices.

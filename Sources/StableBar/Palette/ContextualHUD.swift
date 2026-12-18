@@ -145,20 +145,19 @@ final class ContextualHUD {
                 let mic = self.microphone
                 let cam = self.camera
                 guard mic != nil || cam != nil else { break }
-                let result = try? await BlockingWork.run { () -> (mic: (inUse: Bool, muted: Bool?)?, anyMic: Bool?, camera: Bool?) in
-                    let micStatus = try? mic?.readInputStatus()
-                    let anyMicInUse = try? mic?.readMicrophoneUse().inUse
+                let result = try? await BlockingWork.run { () -> (mic: AudioMonitor.InputUse?, camera: Bool?) in
+                    let micUse = try? mic?.readInputUse()
                     let camInUse = try? cam?.inUse()
-                    return (micStatus, anyMicInUse, camInUse)
+                    return (micUse, camInUse)
                 }
                 guard !Task.isCancelled, self.privacyGeneration == taskGeneration else { break }
                 if let result {
-                    if let status = result.mic {
-                        let muted = status.muted == true
+                    if let use = result.mic {
+                        if use.anyDevice != self.microphoneInUse { self.microphoneInUse = use.anyDevice }
+                        let muted = use.muted == true
                         if muted != self.inputMuted { self.inputMuted = muted }
                     }
-                    if let inUse = result.anyMic, inUse != self.microphoneInUse { self.microphoneInUse = inUse }
-                    let micInUse = result.mic?.inUse == true
+                    let micInUse = result.mic?.defaultDevice == true
                     if micInUse != self.recordingSeen {
                         self.recordingSeen = micInUse
                         self.followStrip()

@@ -8,11 +8,11 @@ final class PrivacyMonitor: ChangeMonitor, @unchecked Sendable {
     private let camera = CameraMonitor()
 
     func read() throws -> ScriptOutput {
-        let input = try microphone.readMicrophoneUse()
-        let microphone = input.inUse
+        let input = try microphone.readInputUse()
+        let microphone = input.anyDevice
         let camera = try camera.inUse()
         var fields = ["microphone": String(microphone), "camera": String(camera)]
-        if let muted = input.muted { fields["muted"] = String(muted) }
+        if let muted = input.shownMuted { fields["muted"] = String(muted) }
         return ScriptOutput(text: "", tooltip: Self.tooltip(microphone: microphone, camera: camera), fields: fields)
     }
 
