@@ -1099,6 +1099,22 @@ private func audio(_ volume: Double?, muted: Bool = false, device: String = "Spe
     #expect(rows == [["id": "42", "name": "Speakers", "selected": ""], ["id": "9", "name": "HDMI", "selected": "true"]])
 }
 
+@Test func theMicrophoneIsInUseWhileAnAppRecordsFromAnyInputDevice() {
+    func use(_ recording: [[AudioDeviceID]], defaultMuted: Bool? = true) -> (inUse: Bool, muted: Bool?) {
+        AudioMonitor.microphoneUse(recording: recording, defaultDevice: 9, defaultMuted: defaultMuted)
+    }
+    #expect(use([]) == (false, true), "Idle, it shows the default device's mute state")
+    #expect(use([], defaultMuted: nil) == (false, nil))
+    #expect(use([[9]]) == (true, true))
+    #expect(use([[9]], defaultMuted: false) == (true, false))
+    #expect(use([[42]]) == (true, false), "Muting the default device doesn't silence an app recording from another")
+    #expect(use([[9], [42]]) == (true, false))
+    #expect(use([[9, 42]]) == (true, false))
+    #expect(use([[]]) == (true, false), "An app that records from devices it doesn't list")
+    #expect(AudioMonitor.microphoneUse(recording: [[42]], defaultDevice: AudioObjectID(kAudioObjectUnknown), defaultMuted: nil) == (true, false),
+            "Without a default input device")
+}
+
 @Test func aDeviceListChangeMovesTheVolumeListenerUnlessItWatchesEveryPropertyOfTheDevice() {
     let volume = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar, mScope: kAudioDevicePropertyScopeOutput,
                                             mElement: kAudioObjectPropertyElementMain)
